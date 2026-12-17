@@ -6,11 +6,13 @@ from fastapi import Depends, Header, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
-from src.core.database import Database
+from src.application.ports import UnitOfWorkFactoryPort
 from src.core.exceptions import ServiceError
+from src.infrastructure.outbox_worker import OutboxWorker
 from src.web.schemas.users import User
 from src.web.services.artifacts import ArtifactService
 from src.web.services.assignments import AssignmentService
+from src.web.services.checker import CheckerService
 from src.web.services.courses import CourseService
 from src.web.services.reviews import ReviewService
 from src.web.services.submissions import SubmissionService
@@ -18,8 +20,8 @@ from src.web.services.submissions import SubmissionService
 bearer = HTTPBearer(auto_error=False, scheme_name="bearerAuth")
 
 
-async def get_database(request: Request) -> Database:
-    return cast(Database, request.app.state.database)
+async def get_uow_factory(request: Request) -> UnitOfWorkFactoryPort:
+    return cast(UnitOfWorkFactoryPort, request.app.state.uow_factory)
 
 
 async def get_current_user(
@@ -71,33 +73,37 @@ async def get_idempotency_key(
 
 ResourceId = Annotated[UUID, Path(alias="id")]
 
-DatabaseDependency = Annotated[Database, Depends(get_database)]
+UnitOfWorkDependency = Annotated[UnitOfWorkFactoryPort, Depends(get_uow_factory)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 IdempotencyKey = Annotated[str, Depends(get_idempotency_key)]
 
 
-async def get_course_service(database: DatabaseDependency) -> CourseService:
-    return CourseService(database)
+async def get_course_service(uow: UnitOfWorkDependency) -> CourseService:
+    return CourseService(uow)
 
 
-async def get_assignment_service(database: DatabaseDependency) -> AssignmentService:
-    return AssignmentService(database)
+async def get_assignment_service(uow: UnitOfWorkDependency) -> AssignmentService:
+    return AssignmentService(uow)
 
 
 async def get_submission_service(
-    request: Request, database: DatabaseDependency
+    request: Request, uow: UnitOfWorkDependency
 ) -> SubmissionService:
-    return SubmissionService(database, request.app.state.checker)
+    checker = cast(CheckerService, request.app.state.checker)
+    if checker.settings.url:
+        worker = OutboxWorker(uow, checker)
+        return SubmissionService(uow, worker.process_once)
+    return SubmissionService(uow, None)
 
 
-async def get_review_service(database: DatabaseDependency) -> ReviewService:
-    return ReviewService(database)
+async def get_review_service(uow: UnitOfWorkDependency) -> ReviewService:
+    return ReviewService(uow)
 
 
 async def get_artifact_service(
-    request: Request, database: DatabaseDependency
+    request: Request, uow: UnitOfWorkDependency
 ) -> ArtifactService:
-    return ArtifactService(database, request.app.state.settings.max_upload_bytes)
+    return ArtifactService(uow, request.app.state.settings.max_upload_bytes)
 
 
 Courses = Annotated[CourseService, Depends(get_course_service)]

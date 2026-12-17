@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +16,7 @@ class AppSettings(BaseSettings):
 
 
 class DatabaseSettings(BaseSettings):
+    backend: Literal["orm", "asyncpg"] = "orm"
     dsn: SecretStr = SecretStr("postgresql://postgres:postgres@localhost:5432/courses")
     min_pool_size: int = Field(default=1, ge=1)
     max_pool_size: int = Field(default=10, ge=1)

@@ -29,7 +29,13 @@ class FakeSubmissions:
 
     async def create(self, values):
         now = datetime.now(UTC)
-        row = {**values, "id": uuid4(), "status": "SUBMITTED", "created_at": now, "updated_at": now}
+        row = {
+            **values,
+            "id": uuid4(),
+            "status": "SUBMITTED",
+            "created_at": now,
+            "updated_at": now,
+        }
         self.rows.append(row)
         return row
 
@@ -65,7 +71,11 @@ class FakeUnitOfWork:
 
 @pytest.fixture
 def scenario():
-    return FakeUnitOfWork(), SubmissionCreate(assignment_id=uuid4(), solution="print(1)"), User(id=10, role="student")
+    return (
+        FakeUnitOfWork(),
+        SubmissionCreate(assignment_id=uuid4(), solution="print(1)"),
+        User(id=10, role="student"),
+    )
 
 
 async def test_create_submission(scenario):
@@ -110,7 +120,13 @@ async def test_student_role_required(scenario, role):
     assert not uow.submissions.rows
 
 
-@pytest.mark.parametrize("missing,code,status", [("assignments", "ASSIGNMENT_NOT_FOUND", 422), ("courses", "COURSE_NOT_FOUND", 404)])
+@pytest.mark.parametrize(
+    "missing,code,status",
+    [
+        ("assignments", "ASSIGNMENT_NOT_FOUND", 422),
+        ("courses", "COURSE_NOT_FOUND", 404),
+    ],
+)
 async def test_missing_related_data(scenario, missing, code, status):
     uow, data, user = scenario
     getattr(uow, missing).row = None

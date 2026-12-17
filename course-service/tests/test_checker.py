@@ -38,7 +38,7 @@ async def test_checker_concurrency(app, client, resources, concurrency, delay):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as external:
         checker = CheckerService(
-            app.state.database,
+            app.state.uow_factory,
             external,
             CheckerSettings(
                 url="https://checker.test/check", timeout=2, concurrency=concurrency
@@ -75,7 +75,7 @@ async def test_checker_failures(app, client, resources, failure):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as external:
         checker = CheckerService(
-            app.state.database,
+            app.state.uow_factory,
             external,
             CheckerSettings(url="https://checker.test/check", timeout=0.02),
         )
@@ -97,7 +97,7 @@ async def test_submission_triggers_checker_once(app, client, resources):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as external:
         app.state.checker = CheckerService(
-            app.state.database,
+            app.state.uow_factory,
             external,
             CheckerSettings(url="https://checker.test/check"),
         )

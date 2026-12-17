@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
-from src.core.database import Database
+from src.infrastructure.storage import open_storage
 from src.web.services.checker import CheckerService
 
 logger = logging.getLogger(__name__)
@@ -14,14 +14,11 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan_app(app: FastAPI) -> AsyncIterator[None]:
     settings = app.state.settings
-    database = Database(settings.database)
-    await database.connect()
-    try:
+    async with open_storage(settings.database) as (database, uow_factory):
         async with httpx.AsyncClient(timeout=settings.checker.timeout) as client:
             app.state.database = database
-            app.state.checker = CheckerService(database, client, settings.checker)
+            app.state.uow_factory = uow_factory
+            app.state.checker = CheckerService(uow_factory, client, settings.checker)
             logger.info("Application started")
             yield
-    finally:
-        await database.close()
-        logger.info("Application stopped")
+    logger.info("Application stopped")

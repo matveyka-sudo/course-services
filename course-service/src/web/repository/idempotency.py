@@ -1,15 +1,13 @@
-import hashlib
 from typing import Any
 
 from src.core.database import Connection
+from src.infrastructure.locks import advisory_lock_id
 
 
 class IdempotencyRepository:
     @classmethod
     async def lock(cls, connection: Connection, scope: str) -> None:
-        lock_id = int.from_bytes(
-            hashlib.sha256(scope.encode()).digest()[:8], signed=True
-        )
+        lock_id = advisory_lock_id(scope)
         await connection.execute("SELECT pg_advisory_xact_lock($1)", lock_id)
 
     @classmethod

@@ -18,3 +18,11 @@ def not_found(entity: str, status: int = 404) -> ServiceError:
 
 def access_denied() -> ServiceError:
     return ServiceError(403, "ACCESS_DENIED", "Недостаточно прав доступа")
+
+
+def review_exists() -> ServiceError:
+    return ServiceError(
+        409,
+        "REVIEW_ALREADY_EXISTS",
+        "Ревью уже существует; используйте PATCH для обновления",
+    )

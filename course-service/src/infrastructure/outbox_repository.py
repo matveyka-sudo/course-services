@@ -11,7 +11,8 @@ class OutboxRepository:
     async def add(self, submission_id: UUID, payload: dict[str, Any]) -> None:
         await self.connection.execute(
             "INSERT INTO outbox_events (submission_id, payload) VALUES ($1, $2)",
-            submission_id, payload,
+            submission_id,
+            payload,
         )
 
     async def claim(self, submission_id: UUID | None = None) -> dict[str, Any] | None:
@@ -29,7 +30,9 @@ class OutboxRepository:
         )
         return dict(row) if row else None
 
-    async def finish(self, submission_id: UUID, success: bool, retry_delay: float) -> None:
+    async def finish(
+        self, submission_id: UUID, success: bool, retry_delay: float
+    ) -> None:
         await self.connection.execute(
             """
             UPDATE outbox_events
@@ -38,5 +41,7 @@ class OutboxRepository:
                 available_at = clock_timestamp() + $3 * interval '1 second'
             WHERE submission_id = $1
             """,
-            submission_id, success, retry_delay,
+            submission_id,
+            success,
+            retry_delay,
         )

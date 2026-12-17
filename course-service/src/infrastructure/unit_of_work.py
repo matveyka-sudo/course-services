@@ -2,44 +2,82 @@ from contextlib import AbstractAsyncContextManager
 from types import TracebackType
 from typing import Self
 
-from src.application.ports import (
-    LookupRepositoryPort,
-    OutboxRepositoryPort,
-    SubmissionRepositoryPort,
-)
 from src.core.database import Connection, Database
 from src.infrastructure.outbox_repository import OutboxRepository
-from src.infrastructure.submission_adapter import (
+from src.infrastructure.repository_adapter import (
+    ArtifactAdapter,
     AssignmentAdapter,
     CourseAdapter,
+    IdempotencyAdapter,
+    ReviewAdapter,
     SubmissionAdapter,
 )
 
 
 class UnitOfWork:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, readonly: bool = False) -> None:
         self.db = database
-        self.connection: Connection | None = None
+        self.readonly = readonly
         self.transaction: AbstractAsyncContextManager[Connection] | None = None
-        self.assignments: LookupRepositoryPort
-        self.courses: LookupRepositoryPort
-        self.submissions: SubmissionRepositoryPort
-        self.outbox: OutboxRepositoryPort
+        self.courses: CourseAdapter
+        self.assignments: AssignmentAdapter
+        self.submissions: SubmissionAdapter
+        self.reviews: ReviewAdapter
+        self.artifacts: ArtifactAdapter
+        self.idempotency: IdempotencyAdapter
+        self.outbox: OutboxRepository
 
     async def __aenter__(self) -> Self:
-        self.transaction = self.db.transaction()
-        self.connection = await self.transaction.__aenter__()
-        self.assignments = AssignmentAdapter(self.connection)
-        self.courses = CourseAdapter(self.connection)
-        self.submissions = SubmissionAdapter(self.connection)
-        self.outbox = OutboxRepository(self.connection)
+        if self.transaction is not None:
+            raise RuntimeError("Unit of Work is already open")
+
+        transaction = self.db.transaction(readonly=self.readonly)
+        self.transaction = transaction
+        try:
+            connection = await transaction.__aenter__()
+            try:
+                courses = CourseAdapter(connection)
+                assignments = AssignmentAdapter(connection)
+                submissions = SubmissionAdapter(connection)
+                reviews = ReviewAdapter(connection)
+                artifacts = ArtifactAdapter(connection)
+                idempotency = IdempotencyAdapter(connection)
+                outbox = OutboxRepository(connection)
+            except BaseException as exc:
+                await transaction.__aexit__(type(exc), exc, exc.__traceback__)
+                raise
+        except BaseException:
+            self.transaction = None
+            raise
+
+        self.courses = courses
+        self.assignments = assignments
+        self.submissions = submissions
+        self.reviews = reviews
+        self.artifacts = artifacts
+        self.idempotency = idempotency
+        self.outbox = outbox
         return self
 
-    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self.transaction is None:
+            return
         try:
-            if self.transaction is not None:
-                await self.transaction.__aexit__(exc_type, exc, tb)
+            await self.transaction.__aexit__(exc_type, exc, tb)
         finally:
-            self.connection = None
             self.transaction = None
-            del self.assignments, self.courses, self.submissions, self.outbox
+            del self.courses, self.assignments, self.submissions, self.reviews
+            del self.artifacts, self.idempotency, self.outbox
+
+
+class UnitOfWorkFactory:
+    def __init__(self, database: Database) -> None:
+        self.database = database
+
+    def __call__(self, *, readonly: bool = False) -> UnitOfWork:
+        return UnitOfWork(self.database, readonly=readonly)

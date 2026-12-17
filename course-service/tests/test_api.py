@@ -365,20 +365,23 @@ async def test_review_concurrency(client, resources):
     ]
 
 
-async def test_transaction_rollback(client, resources, monkeypatch):
-    from src.web.repository.idempotency import IdempotencyRepository
-
+async def test_transaction_rollback(app, client, resources, monkeypatch, connection):
     body = {"assignment_id": resources["assignment"]["id"], "solution": "answer"}
 
     async def fail(*_args, **_kwargs):
         raise RuntimeError("Failed to save idempotency record")
 
     with monkeypatch.context() as patch:
-        patch.setattr(IdempotencyRepository, "save", fail)
+        async with app.state.uow_factory() as uow:
+            patch.setattr(type(uow.idempotency), "save", fail)
         failed = await client.post(
             f"{BASE}/submissions", json=body, headers=headers("student", 10, "rollback")
         )
     assert failed.status_code == 500
+    assert await connection.fetchval("SELECT count(*) FROM outbox_events") == 1
+    assert not await connection.fetchval(
+        "SELECT count(*) FROM idempotency_keys WHERE key = 'rollback'"
+    )
     page = await client.get(f"{BASE}/submissions", headers=auth("student", 10))
     assert page.json()["pagination"]["total"] == 1
     retried = await client.post(
@@ -388,12 +391,19 @@ async def test_transaction_rollback(client, resources, monkeypatch):
     assert retried.json()["attempt"] == 2
 
 
-async def test_idempotency_between_application_instances(app, client, resources):
+@pytest.mark.parametrize(
+    "other_backend", ["asyncpg", "orm"], ids=["other-pg", "other-sa"]
+)
+async def test_idempotency_between_application_instances(
+    app, client, resources, other_backend
+):
     import httpx
 
     from src.web.app import create_app
 
-    other_app = create_app(app.state.settings)
+    settings = app.state.settings.model_copy(deep=True)
+    settings.database.backend = other_backend
+    other_app = create_app(settings)
     async with other_app.router.lifespan_context(other_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=other_app), base_url="http://test"
@@ -483,3 +493,21 @@ async def test_idempotency_keys_are_user_scoped(client):
     )
     assert first.status_code == second.status_code == 201
     assert first.json()["id"] != second.json()["id"]
+
+
+async def test_database_review_conflict(app, client, resources, monkeypatch):
+    path = f"{BASE}/submissions/{resources['submission']['id']}/review"
+    first = await client.post(path, json={"grade": 80}, headers=headers("professor", 1))
+    assert first.status_code == 201
+
+    async def missed_review(self, submission_id):
+        return None
+
+    async with app.state.uow_factory() as uow:
+        monkeypatch.setattr(type(uow.reviews), "for_submission", missed_review)
+    response = await client.post(
+        path, json={"grade": 90}, headers=headers("professor", 1)
+    )
+    assert response.status_code == 409
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert response.json()["error"]["code"] == "REVIEW_ALREADY_EXISTS"

@@ -6,19 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from src.core.database import Connection, Database
+from src.application.ports import UnitOfWorkFactoryPort, UnitOfWorkPort
 from src.core.exceptions import ServiceError, access_denied, not_found
-from src.web.repository.assignments import AssignmentRepository
-from src.web.repository.courses import CourseRepository
-from src.web.repository.idempotency import IdempotencyRepository
-from src.web.repository.submissions import SubmissionRepository
 from src.web.schemas.base import Page, Pagination
 from src.web.schemas.users import Role, User
 
 
 class BaseService:
-    def __init__(self, database: Database) -> None:
-        self.database = database
+    def __init__(self, uow: UnitOfWorkFactoryPort) -> None:
+        self.uow = uow
 
     @staticmethod
     def require_role(user: User, *roles: Role) -> None:
@@ -32,26 +28,26 @@ class BaseService:
 
     @staticmethod
     async def course(
-        connection: Connection,
+        uow: UnitOfWorkPort,
         resource_id: UUID,
         *,
         lock: bool = False,
         status: int = 404,
     ) -> dict[str, Any]:
-        course = await CourseRepository.get(connection, resource_id, lock=lock)
+        course = await uow.courses.get(resource_id, lock=lock)
         if course is None:
             raise not_found("COURSE", status)
         return course
 
     @staticmethod
     async def assignment(
-        connection: Connection,
+        uow: UnitOfWorkPort,
         resource_id: UUID,
         *,
         lock: bool = False,
         status: int = 404,
     ) -> dict[str, Any]:
-        assignment = await AssignmentRepository.get(connection, resource_id, lock=lock)
+        assignment = await uow.assignments.get(resource_id, lock=lock)
         if assignment is None:
             raise not_found("ASSIGNMENT", status)
         return assignment
@@ -59,7 +55,7 @@ class BaseService:
     @classmethod
     async def submission(
         cls,
-        connection: Connection,
+        uow: UnitOfWorkPort,
         user: User,
         resource_id: UUID,
         *,
@@ -67,15 +63,15 @@ class BaseService:
         missing: str = "SUBMISSION",
     ) -> dict[str, Any]:
         cls.require_role(user, Role.STUDENT, Role.PROFESSOR)
-        submission = await SubmissionRepository.get(connection, resource_id, lock=lock)
+        submission = await uow.submissions.get(resource_id, lock=lock)
         if submission is None:
             raise not_found(missing)
         if user.role == Role.STUDENT:
             if submission["student_id"] != user.id:
                 raise access_denied()
         else:
-            assignment = await cls.assignment(connection, submission["assignment_id"])
-            course = await cls.course(connection, assignment["course_id"])
+            assignment = await cls.assignment(uow, submission["assignment_id"])
+            course = await cls.course(uow, assignment["course_id"])
             cls.require_professor(user, course)
         return submission
 
@@ -98,22 +94,22 @@ class BaseService:
         payload: dict[str, Any],
         schema: type[T],
         *,
-        action: Callable[[Connection], Awaitable[T]],
-        connection: Connection | None = None,
+        action: Callable[[UnitOfWorkPort], Awaitable[T]],
+        uow: UnitOfWorkPort | None = None,
     ) -> tuple[T, bool]:
-        if connection is None:
-            async with self.database.transaction() as connection:
-                return await self.create_once(user, operation, key, payload, schema, action=action, connection=connection)
+        if uow is None:
+            async with self.uow() as new_uow:
+                return await self.create_once(
+                    user, operation, key, payload, schema, action=action, uow=new_uow
+                )
         fingerprint = hashlib.sha256(
             json.dumps(
                 payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
             ).encode()
         ).hexdigest()
         scope = json.dumps([user.id, operation, key])
-        await IdempotencyRepository.lock(connection, scope)
-        previous = await IdempotencyRepository.get(
-            connection, user.id, operation, key
-        )
+        await uow.idempotency.lock(scope)
+        previous = await uow.idempotency.get(user.id, operation, key)
         if previous:
             if previous["fingerprint"] != fingerprint:
                 raise ServiceError(
@@ -122,9 +118,8 @@ class BaseService:
                     "Idempotency-Key уже использован с другим содержимым",
                 )
             return schema.model_validate(previous["response"]), False
-        result = await action(connection)
-        await IdempotencyRepository.save(
-            connection,
+        result = await action(uow)
+        await uow.idempotency.save(
             user.id,
             operation,
             key,

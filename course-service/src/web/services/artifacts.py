@@ -4,17 +4,18 @@ from uuid import UUID
 
 from fastapi import UploadFile
 
-from src.core.database import Connection, Database
+from src.application.ports import UnitOfWorkFactoryPort, UnitOfWorkPort
 from src.core.exceptions import ServiceError
-from src.web.repository.artifacts import ArtifactRepository
 from src.web.schemas.artifacts import Artifact
 from src.web.schemas.users import Role, User
 from src.web.services.base import BaseService
 
 
 class ArtifactService(BaseService):
-    def __init__(self, database: Database, max_upload_bytes: int) -> None:
-        super().__init__(database)
+    def __init__(
+        self, uow_factory: UnitOfWorkFactoryPort, max_upload_bytes: int
+    ) -> None:
+        super().__init__(uow_factory)
         self.max_upload_bytes = max_upload_bytes
 
     async def upload(
@@ -35,11 +36,9 @@ class ArtifactService(BaseService):
             "sha256": hashlib.sha256(content).hexdigest(),
         }
 
-        async def save(connection: Connection) -> Artifact:
-            await self.submission(connection, user, submission_id, lock=True)
-            row = await ArtifactRepository.create(
-                connection, {**values, "content": content}
-            )
+        async def save(uow: UnitOfWorkPort) -> Artifact:
+            await self.submission(uow, user, submission_id, lock=True)
+            row = await uow.artifacts.create({**values, "content": content})
             row.pop("content")
             return Artifact.model_validate(row)
 
@@ -50,7 +49,7 @@ class ArtifactService(BaseService):
         return result
 
     async def list(self, submission_id: UUID, user: User) -> list[Artifact]:
-        async with self.database.transaction(readonly=True) as connection:
-            await self.submission(connection, user, submission_id)
-            rows = await ArtifactRepository.for_submission(connection, submission_id)
+        async with self.uow(readonly=True) as uow:
+            await self.submission(uow, user, submission_id)
+            rows = await uow.artifacts.for_submission(submission_id)
             return [Artifact.model_validate(row) for row in rows]

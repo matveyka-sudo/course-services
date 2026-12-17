@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -55,43 +56,59 @@ def database_dsn():
     asyncio.run(create())
     try:
         environment = {**os.environ, "DATABASE__DSN": dsn}
-        subprocess.run(
-            [str(ROOT / ".venv/bin/alembic"), "upgrade", "head"],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-        )
+
+        def migrate(*args):
+            subprocess.run(
+                [str(ROOT / ".venv/bin/alembic"), *args],
+                cwd=ROOT,
+                env=environment,
+                check=True,
+            )
+
+        migrate("upgrade", "0001")
+        migrate("upgrade", "head")
+        migrate("check")
         yield dsn
-        subprocess.run(
-            [str(ROOT / ".venv/bin/alembic"), "downgrade", "base"],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-        )
-        subprocess.run(
-            [str(ROOT / ".venv/bin/alembic"), "upgrade", "head"],
-            cwd=ROOT,
-            env=environment,
-            check=True,
-        )
+        migrate("downgrade", "0001")
+        migrate("upgrade", "head")
+        migrate("downgrade", "base")
+        migrate("upgrade", "head")
+        migrate("check")
     finally:
         asyncio.run(drop())
 
 
+@pytest.fixture(params=["asyncpg", "orm"])
+def backend(request):
+    return request.param
+
+
 @pytest.fixture
-async def app(database_dsn):
+async def connection(database_dsn):
+    connection = await asyncpg.connect(database_dsn)
+    try:
+        await connection.set_type_codec(
+            "jsonb", schema="pg_catalog", encoder=json.dumps, decoder=json.loads
+        )
+        await connection.execute(
+            "TRUNCATE courses, assignments, submissions, reviews, artifacts, idempotency_keys CASCADE"
+        )
+        yield connection
+    finally:
+        await connection.close()
+
+
+@pytest.fixture
+async def app(database_dsn, backend, connection):
     settings = Settings(
         _env_file=None,
-        database={"dsn": database_dsn},
+        database={"dsn": database_dsn, "backend": backend},
         auth={"secret": SECRET},
+        checker={"url": None},
         max_upload_bytes=1024,
     )
     application = create_app(settings)
     async with application.router.lifespan_context(application):
-        async with application.state.database.transaction() as connection:
-            await connection.execute(
-                "TRUNCATE courses, assignments, submissions, reviews, artifacts, idempotency_keys CASCADE"
-            )
         yield application
 
 

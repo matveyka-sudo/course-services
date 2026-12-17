@@ -1,54 +1,53 @@
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from fastapi import BackgroundTasks
 
 from src.application.create_submission import CreateSubmissionUseCase
-from src.core.database import Connection, Database
-from src.infrastructure.outbox_worker import OutboxWorker
-from src.infrastructure.unit_of_work import UnitOfWork
-from src.web.repository.submissions import SubmissionRepository
+from src.application.ports import UnitOfWorkFactoryPort, UnitOfWorkPort
 from src.web.schemas.base import Page
 from src.web.schemas.submissions import Submission, SubmissionCreate, SubmissionQuery
 from src.web.schemas.users import Role, User
 from src.web.services.base import BaseService
-from src.web.services.checker import CheckerService
 
 
 class SubmissionService(BaseService):
-    def __init__(self, database: Database, checker: CheckerService) -> None:
-        super().__init__(database)
-        self.checker = checker
+    def __init__(
+        self,
+        uow: UnitOfWorkFactoryPort,
+        process_event: Callable[[UUID], Awaitable[bool]] | None,
+    ) -> None:
+        super().__init__(uow)
+        self.process_event = process_event
 
     async def create(
         self, data: SubmissionCreate, user: User, key: str, background: BackgroundTasks
     ) -> Submission:
         self.require_role(user, Role.STUDENT)
 
-        async with UnitOfWork(self.database) as uow:
-            use_case = CreateSubmissionUseCase(uow)
+        async def save(uow: UnitOfWorkPort) -> Submission:
+            return await CreateSubmissionUseCase(uow).execute(data, user)
 
-            async def save(connection: Connection) -> Submission:
-                return await use_case.execute(data, user)
-
-            result, created = await self.create_once(
-                user, "create_submission", key, data.model_dump(mode="json"), Submission,
-                action=save, connection=uow.connection,
-            )
-        if created and self.checker.settings.url:
-            worker = OutboxWorker(self.database, self.checker)
-            background.add_task(worker.process_once, result.id)
+        result, created = await self.create_once(
+            user,
+            "create_submission",
+            key,
+            data.model_dump(mode="json"),
+            Submission,
+            action=save,
+        )
+        if created and self.process_event is not None:
+            background.add_task(self.process_event, result.id)
         return result
 
     async def list(self, query: SubmissionQuery, user: User) -> Page[Submission]:
         self.require_role(user, Role.STUDENT, Role.PROFESSOR)
-        async with self.database.transaction(readonly=True) as connection:
-            rows, total = await SubmissionRepository.page(
-                connection, user, query.offset, query.limit
-            )
+        async with self.uow(readonly=True) as uow:
+            rows, total = await uow.submissions.page(user, query.offset, query.limit)
             return self.page(Submission, rows, total, query.offset, query.limit)
 
     async def get(self, resource_id: UUID, user: User) -> Submission:
-        async with self.database.transaction(readonly=True) as connection:
+        async with self.uow(readonly=True) as uow:
             return Submission.model_validate(
-                await self.submission(connection, user, resource_id)
+                await self.submission(uow, user, resource_id)
             )

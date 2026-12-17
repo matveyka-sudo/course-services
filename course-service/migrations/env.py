@@ -5,6 +5,9 @@ from sqlalchemy import Connection, make_url, pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.core.config import get_settings
+from src.infrastructure.orm.models import Base
+
+target_metadata = Base.metadata
 
 url = make_url(get_settings().database.dsn.get_secret_value()).set(
     drivername="postgresql+asyncpg"
@@ -12,7 +15,11 @@ url = make_url(get_settings().database.dsn.get_secret_value()).set(
 
 
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=None)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_server_default=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
@@ -29,7 +36,8 @@ async def run_online() -> None:
 if context.is_offline_mode():
     context.configure(
         url=url,
-        target_metadata=None,
+        target_metadata=target_metadata,
+        compare_server_default=True,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
