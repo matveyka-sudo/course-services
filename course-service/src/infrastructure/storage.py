@@ -15,7 +15,7 @@ async def open_storage(
 ) -> AsyncIterator[tuple[Database | ORMDatabase, UnitOfWorkFactoryPort]]:
     database: Database | ORMDatabase
     factory: UnitOfWorkFactoryPort
-    if settings.backend == "orm":
+    if settings.engine == "sqlite" or settings.backend == "orm":
         database = ORMDatabase(settings)
         factory = ORMUnitOfWorkFactory(database.sessions)
     else:

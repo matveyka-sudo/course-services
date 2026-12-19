@@ -1,6 +1,4 @@
 from contextlib import AsyncExitStack
-from types import TracebackType
-from typing import Self
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -12,60 +10,33 @@ from src.infrastructure.orm.repositories.idempotency import IdempotencyRepositor
 from src.infrastructure.orm.repositories.outbox import OutboxRepository
 from src.infrastructure.orm.repositories.reviews import ReviewRepository
 from src.infrastructure.orm.repositories.submissions import SubmissionRepository
+from src.infrastructure.unit_of_work import Transaction
 
 
-class ORMUnitOfWork:
-    def __init__(
-        self, sessions: async_sessionmaker[AsyncSession], *, readonly: bool = False
-    ) -> None:
-        self.sessions = sessions
-        self.readonly = readonly
-        self.transaction: AsyncExitStack | None = None
-        self.courses: CourseRepository
-        self.assignments: AssignmentRepository
-        self.submissions: SubmissionRepository
-        self.reviews: ReviewRepository
-        self.artifacts: ArtifactRepository
-        self.idempotency: IdempotencyRepository
-        self.outbox: OutboxRepository
+class ORMUnitOfWork(Transaction[async_sessionmaker[AsyncSession]]):
+    async def open(self, stack: AsyncExitStack) -> None:
+        session = await stack.enter_async_context(self.source())
+        await stack.enter_async_context(session.begin())
+        if session.get_bind().dialect.name == "sqlite":
+            await session.execute(
+                text(
+                    "PRAGMA query_only=ON" if self.readonly else "PRAGMA query_only=OFF"
+                )
+            )
+            mode = "BEGIN" if self.readonly else "BEGIN IMMEDIATE"
+        elif self.readonly:
+            mode = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        else:
+            mode = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE"
+        await session.execute(text(mode))
 
-    async def __aenter__(self) -> Self:
-        if self.transaction is not None:
-            raise RuntimeError("Unit of Work is already open")
-
-        async with AsyncExitStack() as stack:
-            session = await stack.enter_async_context(self.sessions())
-            await stack.enter_async_context(session.begin())
-            if self.readonly:
-                mode = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
-            else:
-                mode = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE"
-            await session.execute(text(mode))
-
-            self.courses = CourseRepository(session)
-            self.assignments = AssignmentRepository(session)
-            self.submissions = SubmissionRepository(session)
-            self.reviews = ReviewRepository(session)
-            self.artifacts = ArtifactRepository(session)
-            self.idempotency = IdempotencyRepository(session)
-            self.outbox = OutboxRepository(session)
-            self.transaction = stack.pop_all()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        if self.transaction is None:
-            return
-        try:
-            await self.transaction.__aexit__(exc_type, exc, tb)
-        finally:
-            self.transaction = None
-            del self.courses, self.assignments, self.submissions, self.reviews
-            del self.artifacts, self.idempotency, self.outbox
+        self.courses = CourseRepository(session)
+        self.assignments = AssignmentRepository(session)
+        self.submissions = SubmissionRepository(session)
+        self.reviews = ReviewRepository(session)
+        self.artifacts = ArtifactRepository(session)
+        self.idempotency = IdempotencyRepository(session)
+        self.outbox = OutboxRepository(session)
 
 
 class ORMUnitOfWorkFactory:

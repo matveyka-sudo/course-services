@@ -24,6 +24,7 @@ async def test_checker_concurrency(app, client, resources, concurrency, delay):
         submissions.append(Submission.model_validate(response.json()))
     active = 0
     peak = 0
+    first_batch = asyncio.Event()
 
     async def respond(request):
         nonlocal active, peak
@@ -31,6 +32,10 @@ async def test_checker_concurrency(app, client, resources, concurrency, delay):
         active += 1
         peak = max(peak, active)
         try:
+            assert active <= concurrency
+            if active == concurrency:
+                first_batch.set()
+            await first_batch.wait()
             await asyncio.sleep(delay)
             return httpx.Response(200, json={"status": "COMPLETED"})
         finally:

@@ -16,6 +16,8 @@ class ReviewRepository(Repository[ReviewModel]):
         try:
             return await super().create(values)
         except IntegrityError as exc:
+            if "UNIQUE constraint failed: reviews.submission_id" in str(exc.orig):
+                raise review_exists() from exc
             cause = exc.orig.__cause__ if exc.orig else None
             if (
                 getattr(cause, "sqlstate", None) == "23505"

@@ -43,6 +43,8 @@ class AssignmentService(BaseService):
         async with self.uow(readonly=True) as uow:
             assignment = await self.assignment(uow, resource_id)
             course = await self.course(uow, assignment["course_id"])
+            if user.role == Role.PROFESSOR:
+                self.require_professor(user, course)
             if user.role == Role.STUDENT and user.id not in course["student_ids"]:
                 raise not_found("ASSIGNMENT")
             return Assignment.model_validate(assignment)

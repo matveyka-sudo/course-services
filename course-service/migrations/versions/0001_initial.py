@@ -26,17 +26,18 @@ def timestamps() -> list[sa.Column]:
 
 
 def upgrade() -> None:
+    sqlite = op.get_bind().dialect.name == "sqlite"
     op.create_table(
         "courses",
-        sa.Column("id", sa.UUID(), primary_key=True),
+        sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("title", sa.String(256), nullable=False),
         sa.Column("description", sa.String(2048), nullable=False, server_default=""),
         sa.Column("professor_id", sa.BigInteger(), nullable=False),
         sa.Column(
             "student_ids",
-            postgresql.ARRAY(sa.BigInteger()),
+            sa.JSON() if sqlite else postgresql.ARRAY(sa.BigInteger()),
             nullable=False,
-            server_default="{}",
+            server_default="[]" if sqlite else "{}",
         ),
         sa.Column("status", sa.Text(), nullable=False, server_default="DRAFT"),
         *timestamps(),
@@ -45,10 +46,10 @@ def upgrade() -> None:
     )
     op.create_table(
         "assignments",
-        sa.Column("id", sa.UUID(), primary_key=True),
+        sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column(
             "course_id",
-            sa.UUID(),
+            sa.Uuid(),
             sa.ForeignKey("courses.id", ondelete="CASCADE"),
             nullable=False,
         ),
@@ -58,10 +59,10 @@ def upgrade() -> None:
     )
     op.create_table(
         "submissions",
-        sa.Column("id", sa.UUID(), primary_key=True),
+        sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column(
             "assignment_id",
-            sa.UUID(),
+            sa.Uuid(),
             sa.ForeignKey("assignments.id", ondelete="CASCADE"),
             nullable=False,
         ),
@@ -79,10 +80,10 @@ def upgrade() -> None:
     )
     op.create_table(
         "reviews",
-        sa.Column("id", sa.UUID(), primary_key=True),
+        sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column(
             "submission_id",
-            sa.UUID(),
+            sa.Uuid(),
             sa.ForeignKey("submissions.id", ondelete="CASCADE"),
             nullable=False,
             unique=True,
@@ -95,10 +96,10 @@ def upgrade() -> None:
     )
     op.create_table(
         "artifacts",
-        sa.Column("id", sa.UUID(), primary_key=True),
+        sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column(
             "submission_id",
-            sa.UUID(),
+            sa.Uuid(),
             sa.ForeignKey("submissions.id", ondelete="CASCADE"),
             nullable=False,
         ),
@@ -116,7 +117,9 @@ def upgrade() -> None:
         sa.Column("operation", sa.Text(), primary_key=True),
         sa.Column("key", sa.Text(), primary_key=True),
         sa.Column("fingerprint", sa.String(64), nullable=False),
-        sa.Column("response", postgresql.JSONB(), nullable=False),
+        sa.Column(
+            "response", sa.JSON() if sqlite else postgresql.JSONB(), nullable=False
+        ),
     )
     op.create_index(
         "courses_created_idx", "courses", [sa.text("created_at DESC"), "id"]

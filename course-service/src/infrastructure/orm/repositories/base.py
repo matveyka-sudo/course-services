@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import ColumnElement, Select, any_, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.functions import count
 
@@ -12,6 +13,7 @@ from src.infrastructure.orm.models import (
     ReviewModel,
     SubmissionModel,
 )
+from src.web.schemas.users import Role, User
 
 type Entity = (
     CourseModel | AssignmentModel | SubmissionModel | ReviewModel | ArtifactModel
@@ -47,6 +49,9 @@ class Repository[T: Entity]:
 
     async def create(self, values: dict[str, Any]) -> dict[str, Any]:
         self.validate(values)
+        if self.session.get_bind().dialect.name == "sqlite":
+            now = datetime.now(UTC)
+            values = dict(values, created_at=now, updated_at=now)
         obj = self.model(**values)
         self.session.add(obj)
         await self.session.flush()
@@ -61,7 +66,7 @@ class Repository[T: Entity]:
         query = (
             update(self.model)
             .where(self.model.id == resource_id)
-            .values(**values, updated_at=func.clock_timestamp())
+            .values(**values, updated_at=datetime.now(UTC))
             .returning(self.model)
         )
         obj = await self.session.scalar(
@@ -74,6 +79,16 @@ class Repository[T: Entity]:
         if obj:
             await self.session.delete(obj)
             await self.session.flush()
+
+    def course_access(self, user: User) -> ColumnElement[bool]:
+        if user.role == Role.PROFESSOR:
+            return CourseModel.professor_id == user.id
+        if user.role == Role.ADMIN:
+            return true()
+        if self.session.get_bind().dialect.name == "sqlite":
+            members = func.json_each(CourseModel.student_ids).table_valued("value")
+            return select(members).where(members.c.value == user.id).exists()
+        return any_(CourseModel.student_ids) == user.id
 
     async def paginate(
         self, query: Select[tuple[T]], offset: int, limit: int

@@ -1,8 +1,10 @@
-from contextlib import AbstractAsyncContextManager
+from abc import ABC, abstractmethod
+from contextlib import AsyncExitStack
 from types import TracebackType
 from typing import Self
 
-from src.core.database import Connection, Database
+from src.application import ports
+from src.core.database import Database
 from src.infrastructure.outbox_repository import OutboxRepository
 from src.infrastructure.repository_adapter import (
     ArtifactAdapter,
@@ -14,49 +16,29 @@ from src.infrastructure.repository_adapter import (
 )
 
 
-class UnitOfWork:
-    def __init__(self, database: Database, *, readonly: bool = False) -> None:
-        self.db = database
+class Transaction[T](ABC):
+    courses: ports.CourseRepositoryPort
+    assignments: ports.AssignmentRepositoryPort
+    submissions: ports.SubmissionRepositoryPort
+    reviews: ports.ReviewRepositoryPort
+    artifacts: ports.ArtifactRepositoryPort
+    idempotency: ports.IdempotencyRepositoryPort
+    outbox: ports.OutboxRepositoryPort
+
+    def __init__(self, source: T, *, readonly: bool = False) -> None:
+        self.source = source
         self.readonly = readonly
-        self.transaction: AbstractAsyncContextManager[Connection] | None = None
-        self.courses: CourseAdapter
-        self.assignments: AssignmentAdapter
-        self.submissions: SubmissionAdapter
-        self.reviews: ReviewAdapter
-        self.artifacts: ArtifactAdapter
-        self.idempotency: IdempotencyAdapter
-        self.outbox: OutboxRepository
+        self.transaction: AsyncExitStack | None = None
+
+    @abstractmethod
+    async def open(self, stack: AsyncExitStack) -> None: ...
 
     async def __aenter__(self) -> Self:
         if self.transaction is not None:
             raise RuntimeError("Unit of Work is already open")
-
-        transaction = self.db.transaction(readonly=self.readonly)
-        self.transaction = transaction
-        try:
-            connection = await transaction.__aenter__()
-            try:
-                courses = CourseAdapter(connection)
-                assignments = AssignmentAdapter(connection)
-                submissions = SubmissionAdapter(connection)
-                reviews = ReviewAdapter(connection)
-                artifacts = ArtifactAdapter(connection)
-                idempotency = IdempotencyAdapter(connection)
-                outbox = OutboxRepository(connection)
-            except BaseException as exc:
-                await transaction.__aexit__(type(exc), exc, exc.__traceback__)
-                raise
-        except BaseException:
-            self.transaction = None
-            raise
-
-        self.courses = courses
-        self.assignments = assignments
-        self.submissions = submissions
-        self.reviews = reviews
-        self.artifacts = artifacts
-        self.idempotency = idempotency
-        self.outbox = outbox
+        async with AsyncExitStack() as stack:
+            await self.open(stack)
+            self.transaction = stack.pop_all()
         return self
 
     async def __aexit__(
@@ -73,6 +55,20 @@ class UnitOfWork:
             self.transaction = None
             del self.courses, self.assignments, self.submissions, self.reviews
             del self.artifacts, self.idempotency, self.outbox
+
+
+class UnitOfWork(Transaction[Database]):
+    async def open(self, stack: AsyncExitStack) -> None:
+        connection = await stack.enter_async_context(
+            self.source.transaction(readonly=self.readonly)
+        )
+        self.courses = CourseAdapter(connection)
+        self.assignments = AssignmentAdapter(connection)
+        self.submissions = SubmissionAdapter(connection)
+        self.reviews = ReviewAdapter(connection)
+        self.artifacts = ArtifactAdapter(connection)
+        self.idempotency = IdempotencyAdapter(connection)
+        self.outbox = OutboxRepository(connection)
 
 
 class UnitOfWorkFactory:

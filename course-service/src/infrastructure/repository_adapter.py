@@ -41,8 +41,13 @@ class CourseAdapter(RepositoryAdapter):
     def __init__(self, connection: Connection) -> None:
         super().__init__(connection, CourseRepository)
 
-    async def page(self, offset: int, limit: int) -> tuple[list[dict[str, Any]], int]:
-        return await CourseRepository.page(self.connection, offset, limit)
+    async def can_read(self, resource_id: UUID, user: User) -> bool:
+        return await CourseRepository.can_read(self.connection, resource_id, user)
+
+    async def page(
+        self, offset: int, limit: int, user: User | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
+        return await CourseRepository.page(self.connection, offset, limit, user)
 
 
 class AssignmentAdapter(RepositoryAdapter):

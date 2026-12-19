@@ -2,25 +2,36 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class AppSettings(BaseSettings):
+class AppSettings(BaseModel):
     title: str = "Course Service"
     description: str = "API учебных курсов"
     summary: str = "Course Service"
     version: str = "1.0.0"
 
 
-class DatabaseSettings(BaseSettings):
+class DatabaseSettings(BaseModel):
+    engine: Literal["postgresql", "sqlite"] = "postgresql"
+    sqlite_path: Path = Path("data/courses.sqlite3")
     backend: Literal["orm", "asyncpg"] = "orm"
     dsn: SecretStr = SecretStr("postgresql://postgres:postgres@localhost:5432/courses")
     min_pool_size: int = Field(default=1, ge=1)
     max_pool_size: int = Field(default=10, ge=1)
     command_timeout: float = Field(default=10, gt=0)
+
+    @field_validator("engine", mode="before")
+    @classmethod
+    def normalize_engine(cls, value: str) -> str:
+        return value.lower()
+
+    @property
+    def sqlite_file(self) -> Path:
+        return (ROOT / self.sqlite_path).resolve()
 
     @model_validator(mode="after")
     def validate_pool(self) -> Self:
@@ -29,13 +40,22 @@ class DatabaseSettings(BaseSettings):
         return self
 
 
-class AuthSettings(BaseSettings):
+class AuthSettings(BaseModel):
     secret: SecretStr = SecretStr("")
+
+    @field_validator("secret")
+    @classmethod
+    def validate_secret(cls, value: SecretStr) -> SecretStr:
+        secret = value.get_secret_value()
+        if secret and (len(secret.encode()) < 32 or secret.startswith("replace-with-")):
+            raise ValueError("AUTH__SECRET must contain at least 32 random bytes")
+        return value
+
     issuer: str | None = None
     audience: str | None = None
 
 
-class CheckerSettings(BaseSettings):
+class CheckerSettings(BaseModel):
     url: str | None = None
     timeout: float = Field(default=5, gt=0)
     connect_timeout: float = Field(default=1, gt=0)
@@ -54,16 +74,38 @@ class CheckerSettings(BaseSettings):
     webhook_tolerance: int = Field(default=300, gt=0)
 
 
+class RedisSettings(BaseModel):
+    url: SecretStr = SecretStr("")
+    timeout: float = Field(default=1, gt=0)
+    connections: int = Field(default=20, ge=2)
+    cache_enabled: bool = True
+    ttl: int = Field(default=60, gt=0)
+    submission_limit: int = Field(default=20, gt=0)
+    window: int = Field(default=60, gt=0)
+
+
+class QueueSettings(BaseModel):
+    name: str = "checks"
+    poll_interval: float = Field(default=5, gt=0)
+    lease: float = Field(default=30, gt=0)
+    max_deliveries: int = Field(default=3, ge=1, le=10)
+    batch_size: int = Field(default=50, ge=1)
+    concurrency: int = Field(default=5, ge=1)
+
+
 class Settings(BaseSettings):
-    app: AppSettings = Field(default_factory=AppSettings)
-    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
-    auth: AuthSettings = Field(default_factory=AuthSettings)
-    checker: CheckerSettings = Field(default_factory=CheckerSettings)
+    redis: RedisSettings = RedisSettings()
+    queue: QueueSettings = QueueSettings()
+    app: AppSettings = AppSettings()
+    database: DatabaseSettings = DatabaseSettings()
+    auth: AuthSettings = AuthSettings()
+    checker: CheckerSettings = CheckerSettings()
     cors_origins: list[str] = Field(default_factory=list)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
     log_level: str = "INFO"
     model_config = SettingsConfigDict(
         extra="ignore",
+        hide_input_in_errors=True,
         env_file=ROOT / ".env",
         env_nested_delimiter="__",
         env_file_encoding="utf-8",

@@ -5,7 +5,7 @@ from src.infrastructure.orm.models import Base
 
 async def test_migrated_postgres_schema(connection):
     assert (
-        await connection.fetchval("SELECT version_num FROM alembic_version") == "0002"
+        await connection.fetchval("SELECT version_num FROM alembic_version") == "0003"
     )
     tables = await connection.fetch(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'alembic_version'"

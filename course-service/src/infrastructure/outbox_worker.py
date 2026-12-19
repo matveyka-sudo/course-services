@@ -3,12 +3,14 @@ import logging
 from uuid import UUID
 
 import httpx
+from taskiq.api import run_receiver_task
 
 from src.application.ports import UnitOfWorkFactoryPort
-from src.core.config import CheckerSettings, DatabaseSettings, get_settings
+from src.core.config import QueueSettings, get_settings
 from src.core.exceptions import CheckerError
+from src.infrastructure.queue import CheckQueue
 from src.infrastructure.storage import open_storage
-from src.web.schemas.submissions import Submission
+from src.web.schemas.submissions import Submission, SubmissionStatus
 from src.web.services.checker import CheckerService
 
 logger = logging.getLogger(__name__)
@@ -20,9 +22,12 @@ class OutboxWorker:
         uow: UnitOfWorkFactoryPort,
         checker: CheckerService,
         retry_delay: float | None = None,
+        *,
+        settings: QueueSettings | None = None,
     ) -> None:
         self.uow = uow
         self.checker = checker
+        self.settings = settings or QueueSettings()
         self.retry_delay = (
             checker.settings.retry_delay if retry_delay is None else retry_delay
         )
@@ -30,45 +35,83 @@ class OutboxWorker:
     async def process_once(self, submission_id: UUID | None = None) -> bool:
         if not self.checker.settings.url:
             return False
+        lease = max(self.settings.lease, self.checker.settings.timeout + 1)
         async with self.uow() as uow:
-            event = await uow.outbox.claim(submission_id)
+            event = await uow.outbox.claim(submission_id, lease)
             if event is None:
                 return False
             submission = Submission.model_validate(event["payload"])
-            done = True
-            delay = self.retry_delay
-            try:
-                await self.checker.check(submission, uow=uow)
-            except CheckerError as exc:
-                done = not exc.retryable
-                delay = max(delay, exc.retry_after)
-            await uow.outbox.finish(submission.id, done, delay)
+            delivery = event["deliveries"]
+            current = await uow.submissions.get(submission.id)
+            if current is None or current["status"] == SubmissionStatus.COMPLETED:
+                await uow.outbox.finish(submission.id, delivery, True, 0)
+                return True
+        try:
+            await self.deliver(submission, delivery)
+        except Exception, asyncio.CancelledError:
+            async with self.uow() as uow:
+                await uow.outbox.release(submission.id, delivery)
+            raise
         return True
 
-    async def run(self) -> None:
+    async def deliver(self, submission: Submission, delivery: int) -> None:
+        done = True
+        delay = 0.0
+        status = SubmissionStatus.FAILED
+        if delivery <= self.settings.max_deliveries:
+            try:
+                status = await self.checker.gateway.submit(submission)
+            except CheckerError as exc:
+                done = not exc.retryable or delivery == self.settings.max_deliveries
+                delay = max(self.retry_delay * 2 ** (delivery - 1), exc.retry_after)
+                logger.warning(
+                    "Check %s, delivery %s failed: %s", submission.id, delivery, exc
+                )
+
+        async with self.uow() as uow:
+            if await uow.outbox.finish(submission.id, delivery, done, delay):
+                await self.checker.use_case.set_status(submission.id, status, uow)
+
+    async def publish_pending(self, queue: CheckQueue) -> None:
+        async with self.uow(readonly=True) as uow:
+            pending = await uow.outbox.due(self.settings.batch_size)
+        for submission_id in pending:
+            if not await queue.publish(submission_id):
+                break
+
+    async def run(self, queue: CheckQueue | None = None) -> None:
         while True:
             try:
-                if await self.process_once():
+                if queue and self.checker.settings.url:
+                    await self.publish_pending(queue)
+                elif queue is None and await self.process_once():
                     continue
             except Exception:
-                logger.exception("Outbox processing failed; will retry")
-            await asyncio.sleep(1)
-
-
-async def run_worker(
-    database: DatabaseSettings, checker_settings: CheckerSettings
-) -> None:
-    if not checker_settings.url:
-        raise SystemExit("Set CHECKER__URL before starting the outbox worker")
-    async with open_storage(database) as (_, uow_factory):
-        async with httpx.AsyncClient(timeout=checker_settings.timeout) as client:
-            checker = CheckerService(uow_factory, client, checker_settings)
-            await OutboxWorker(uow_factory, checker).run()
+                logger.exception("Outbox processing failed")
+            await asyncio.sleep(self.settings.poll_interval)
 
 
 async def main() -> None:
     settings = get_settings()
-    await run_worker(settings.database, settings.checker)
+    async with open_storage(settings.database) as (_, factory):
+        async with httpx.AsyncClient() as client:
+            checker = CheckerService(factory, client, settings.checker)
+            worker = OutboxWorker(factory, checker, settings=settings.queue)
+            if not settings.redis.url.get_secret_value():
+                await worker.run()
+                return
+            queue = CheckQueue(settings, worker.process_once)
+            await queue.broker.startup()
+            try:
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(worker.run(queue))
+                    group.create_task(
+                        run_receiver_task(
+                            queue.broker, max_async_tasks=settings.queue.concurrency
+                        )
+                    )
+            finally:
+                await queue.broker.shutdown()
 
 
 if __name__ == "__main__":

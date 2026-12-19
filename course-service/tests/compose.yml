@@ -1,0 +1,7 @@
+services:
+  checker:
+    image: course-service/yurin:20261219
+    command: ["uvicorn", "checker_stub:app", "--host", "0.0.0.0", "--port", "8001"]
+    networks: [backend]
+    volumes:
+      - ./course-service/tests/checker_stub.py:/app/checker_stub.py:ro

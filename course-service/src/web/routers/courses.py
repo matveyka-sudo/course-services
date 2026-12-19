@@ -18,16 +18,16 @@ async def create_course(
 
 @router.get("", response_model=Page[Course], operation_id="list_courses")
 async def list_courses(
-    query: Annotated[CourseQuery, Query()], _user: CurrentUser, service: Courses
+    query: Annotated[CourseQuery, Query()], user: CurrentUser, service: Courses
 ) -> Page[Course]:
-    return await service.list(query)
+    return await service.list(query, user)
 
 
 @router.get("/{id}", response_model=Course, operation_id="get_course")
 async def get_course(
-    resource_id: ResourceId, _user: CurrentUser, service: Courses
+    resource_id: ResourceId, user: CurrentUser, service: Courses
 ) -> Course:
-    return await service.get(resource_id)
+    return await service.get(resource_id, user)
 
 
 @router.patch("/{id}", response_model=Course, operation_id="update_course")

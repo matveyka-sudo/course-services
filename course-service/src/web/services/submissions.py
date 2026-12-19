@@ -5,6 +5,7 @@ from fastapi import BackgroundTasks
 
 from src.application.create_submission import CreateSubmissionUseCase
 from src.application.ports import UnitOfWorkFactoryPort, UnitOfWorkPort
+from src.infrastructure.redis_store import RedisStore
 from src.web.schemas.base import Page
 from src.web.schemas.submissions import Submission, SubmissionCreate, SubmissionQuery
 from src.web.schemas.users import Role, User
@@ -16,14 +17,18 @@ class SubmissionService(BaseService):
         self,
         uow: UnitOfWorkFactoryPort,
         process_event: Callable[[UUID], Awaitable[bool]] | None,
+        store: RedisStore | None = None,
     ) -> None:
         super().__init__(uow)
         self.process_event = process_event
+        self.store = store
 
     async def create(
         self, data: SubmissionCreate, user: User, key: str, background: BackgroundTasks
     ) -> Submission:
         self.require_role(user, Role.STUDENT)
+        if self.store:
+            await self.store.limit_submission(user.id)
 
         async def save(uow: UnitOfWorkPort) -> Submission:
             return await CreateSubmissionUseCase(uow).execute(data, user)

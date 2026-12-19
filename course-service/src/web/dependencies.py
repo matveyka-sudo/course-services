@@ -48,7 +48,11 @@ async def get_current_user(
                 "verify_aud": settings.audience is not None,
             },
         )
-        if not isinstance(payload["sub"], str) or not payload["sub"].isdigit():
+        if (
+            not isinstance(payload["sub"], str)
+            or not payload["sub"].isascii()
+            or not payload["sub"].isdigit()
+        ):
             raise ValueError("Invalid subject")
         return User(id=int(payload["sub"]), role=payload["role"])
     except jwt.ExpiredSignatureError as exc:
@@ -78,8 +82,10 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 IdempotencyKey = Annotated[str, Depends(get_idempotency_key)]
 
 
-async def get_course_service(uow: UnitOfWorkDependency) -> CourseService:
-    return CourseService(uow)
+async def get_course_service(
+    request: Request, uow: UnitOfWorkDependency
+) -> CourseService:
+    return CourseService(uow, request.app.state.store)
 
 
 async def get_assignment_service(uow: UnitOfWorkDependency) -> AssignmentService:
@@ -90,10 +96,17 @@ async def get_submission_service(
     request: Request, uow: UnitOfWorkDependency
 ) -> SubmissionService:
     checker = cast(CheckerService, request.app.state.checker)
+    queue = request.app.state.queue
+    process = None
     if checker.settings.url:
-        worker = OutboxWorker(uow, checker)
-        return SubmissionService(uow, worker.process_once)
-    return SubmissionService(uow, None)
+        if queue is not None:
+            process = queue.publish
+        else:
+            worker = OutboxWorker(
+                uow, checker, settings=request.app.state.settings.queue
+            )
+            process = worker.process_once
+    return SubmissionService(uow, process, request.app.state.store)
 
 
 async def get_review_service(uow: UnitOfWorkDependency) -> ReviewService:

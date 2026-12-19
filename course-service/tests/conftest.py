@@ -14,6 +14,8 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 from sqlalchemy import make_url
+from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from src.core.config import ROOT, Settings
 from src.web.app import create_app
@@ -32,10 +34,25 @@ def auth(role="admin", user_id=0, **claims):
 
 
 @pytest.fixture(scope="session")
-def database_dsn():
-    admin_dsn = os.environ.get("TEST_DATABASE_DSN")
-    if not admin_dsn:
-        pytest.skip("Set TEST_DATABASE_DSN to run PostgreSQL integration tests")
+def admin_dsn():
+    if dsn := os.environ.get("TEST_DATABASE_DSN"):
+        yield dsn
+    else:
+        with PostgresContainer("postgres:17-alpine", driver=None) as postgres:
+            yield postgres.get_connection_url()
+
+
+@pytest.fixture(scope="session")
+def redis_url():
+    if url := os.environ.get("TEST_REDIS_URL"):
+        yield url
+    else:
+        with RedisContainer("redis:7-alpine") as redis:
+            yield f"redis://{redis.get_container_host_ip()}:{redis.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture(scope="session")
+def database_dsn(admin_dsn):
     name = f"course_service_test_{uuid4().hex}"
     dsn = make_url(admin_dsn).set(database=name).render_as_string(hide_password=False)
 
@@ -55,7 +72,11 @@ def database_dsn():
 
     asyncio.run(create())
     try:
-        environment = {**os.environ, "DATABASE__DSN": dsn}
+        environment = {
+            **os.environ,
+            "DATABASE__ENGINE": "postgresql",
+            "DATABASE__DSN": dsn,
+        }
 
         def migrate(*args):
             subprocess.run(
@@ -102,7 +123,8 @@ async def connection(database_dsn):
 async def app(database_dsn, backend, connection):
     settings = Settings(
         _env_file=None,
-        database={"dsn": database_dsn, "backend": backend},
+        database={"engine": "postgresql", "dsn": database_dsn, "backend": backend},
+        redis={"url": ""},
         auth={"secret": SECRET},
         checker={"url": None},
         max_upload_bytes=1024,

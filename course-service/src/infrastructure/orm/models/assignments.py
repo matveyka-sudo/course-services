@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, String
+from sqlalchemy import DateTime, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql.functions import now
 
@@ -25,7 +25,7 @@ class AssignmentModel(Base):
         ForeignKey("courses.id", ondelete="CASCADE")
     )
     title: Mapped[str] = mapped_column(String(256))
-    description: Mapped[str] = mapped_column(String(2048), server_default="")
+    description: Mapped[str] = mapped_column(String(2048), server_default=text("''"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=now()
     )

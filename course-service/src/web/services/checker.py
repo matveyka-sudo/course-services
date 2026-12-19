@@ -18,8 +18,8 @@ class CheckerService:
     ) -> None:
         self.uow = uow_factory
         self.settings = settings
-        gateway = HttpChecker(HttpClient(client, settings), settings.url or "")
-        self.use_case = CheckSubmissionUseCase(uow_factory, gateway)
+        self.gateway = HttpChecker(HttpClient(client, settings), settings.url or "")
+        self.use_case = CheckSubmissionUseCase(uow_factory, self.gateway)
 
     async def check(
         self, submission: Submission, *, uow: UnitOfWorkPort | None = None

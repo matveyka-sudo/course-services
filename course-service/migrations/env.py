@@ -1,20 +1,21 @@
 import asyncio
 
 from alembic import context
-from sqlalchemy import Connection, make_url, pool
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import Connection
 
 from src.core.config import get_settings
+from src.infrastructure.orm.database import create_engine, database_url
 from src.infrastructure.orm.models import Base
 
 target_metadata = Base.metadata
 
-url = make_url(get_settings().database.dsn.get_secret_value()).set(
-    drivername="postgresql+asyncpg"
-)
+settings = get_settings().database
 
 
 def run_migrations(connection: Connection) -> None:
+    if settings.engine == "sqlite":
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        connection.commit()
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
@@ -25,7 +26,7 @@ def run_migrations(connection: Connection) -> None:
 
 
 async def run_online() -> None:
-    engine = create_async_engine(url, poolclass=pool.NullPool)
+    engine = create_engine(settings)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)
@@ -35,7 +36,7 @@ async def run_online() -> None:
 
 if context.is_offline_mode():
     context.configure(
-        url=url,
+        url=database_url(settings),
         target_metadata=target_metadata,
         compare_server_default=True,
         literal_binds=True,

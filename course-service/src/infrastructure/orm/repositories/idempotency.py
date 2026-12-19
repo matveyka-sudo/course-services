@@ -12,6 +12,8 @@ class IdempotencyRepository:
         self.session = session
 
     async def lock(self, scope: str) -> None:
+        if self.session.get_bind().dialect.name == "sqlite":
+            return
         lock_id = literal(advisory_lock_id(scope), BigInteger)
         await self.session.execute(select(func.pg_advisory_xact_lock(lock_id)))
 

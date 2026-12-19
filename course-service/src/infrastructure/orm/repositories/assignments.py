@@ -1,10 +1,10 @@
 from typing import Any
 
-from sqlalchemy import any_, select
+from sqlalchemy import select
 
-from src.infrastructure.orm.models import AssignmentModel, CourseModel
+from src.infrastructure.orm.models import AssignmentModel
 from src.infrastructure.orm.repositories.base import Repository
-from src.web.schemas.users import Role, User
+from src.web.schemas.users import User
 
 
 class AssignmentRepository(Repository[AssignmentModel]):
@@ -16,8 +16,5 @@ class AssignmentRepository(Repository[AssignmentModel]):
         query = select(AssignmentModel).order_by(
             AssignmentModel.created_at, AssignmentModel.id
         )
-        if user.role == Role.STUDENT:
-            query = query.join(AssignmentModel.course).where(
-                any_(CourseModel.student_ids) == user.id
-            )
-        return await self.paginate(query, offset, limit)
+        query = query.join(AssignmentModel.course)
+        return await self.paginate(query.where(self.course_access(user)), offset, limit)

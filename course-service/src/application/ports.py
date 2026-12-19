@@ -27,8 +27,10 @@ class RepositoryPort(LookupRepositoryPort, Protocol):
 
 
 class CourseRepositoryPort(RepositoryPort, Protocol):
+    async def can_read(self, resource_id: UUID, user: User) -> bool: ...
+
     async def page(
-        self, offset: int, limit: int
+        self, offset: int, limit: int, user: User | None = None
     ) -> tuple[list[dict[str, Any]], int]: ...
 
 
@@ -57,13 +59,17 @@ class ArtifactRepositoryPort(RepositoryPort, Protocol):
 class OutboxRepositoryPort(Protocol):
     async def add(self, submission_id: UUID, payload: dict[str, Any]) -> None: ...
 
+    async def due(self, limit: int) -> list[UUID]: ...
+
     async def claim(
-        self, submission_id: UUID | None = None
+        self, submission_id: UUID | None, lease: float
     ) -> dict[str, Any] | None: ...
 
     async def finish(
-        self, submission_id: UUID, success: bool, retry_delay: float
-    ) -> None: ...
+        self, submission_id: UUID, delivery: int, done: bool, delay: float
+    ) -> bool: ...
+
+    async def release(self, submission_id: UUID, delivery: int) -> None: ...
 
 
 class IdempotencyRepositoryPort(Protocol):

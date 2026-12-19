@@ -10,7 +10,6 @@ from sqlalchemy import (
     Index,
     Text,
     UniqueConstraint,
-    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql.functions import now
@@ -33,7 +32,6 @@ class SubmissionModel(Base):
             "status IN ('SUBMITTED','PENDING','PROCESSING','COMPLETED','FAILED')"
         ),
         UniqueConstraint("assignment_id", "student_id", "attempt"),
-        Index("submissions_created_idx", text("created_at DESC"), "id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -61,3 +59,6 @@ class SubmissionModel(Base):
     outbox: Mapped[OutboxModel | None] = relationship(
         back_populates="submission", passive_deletes="all"
     )
+
+
+Index("submissions_created_idx", SubmissionModel.created_at.desc(), SubmissionModel.id)

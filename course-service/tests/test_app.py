@@ -133,3 +133,30 @@ async def test_cors():
             },
         )
         assert denied.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"role": "unknown"},
+        {"sub": "-1"},
+        {"sub": "١"},
+        {"iss": "another-service"},
+        {"aud": "another-api"},
+    ],
+)
+async def test_invalid_claims(claims):
+    from tests.conftest import SECRET, auth
+
+    settings = Settings(
+        _env_file=None,
+        auth={"secret": SECRET, "issuer": "issuer", "audience": "courses"},
+    )
+    app = create_app(settings)
+    credentials = auth(**{"iss": "issuer", "aud": "courses", **claims})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/v1/courses", headers=credentials)
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "TOKEN_INVALID"
