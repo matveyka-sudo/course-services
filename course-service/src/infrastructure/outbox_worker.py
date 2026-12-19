@@ -6,8 +6,9 @@ import httpx
 
 from src.application.ports import UnitOfWorkFactoryPort
 from src.core.config import CheckerSettings, DatabaseSettings, get_settings
+from src.core.exceptions import CheckerError
 from src.infrastructure.storage import open_storage
-from src.web.schemas.submissions import Submission, SubmissionStatus
+from src.web.schemas.submissions import Submission
 from src.web.services.checker import CheckerService
 
 logger = logging.getLogger(__name__)
@@ -18,11 +19,13 @@ class OutboxWorker:
         self,
         uow: UnitOfWorkFactoryPort,
         checker: CheckerService,
-        retry_delay: float = 5,
+        retry_delay: float | None = None,
     ) -> None:
         self.uow = uow
         self.checker = checker
-        self.retry_delay = retry_delay
+        self.retry_delay = (
+            checker.settings.retry_delay if retry_delay is None else retry_delay
+        )
 
     async def process_once(self, submission_id: UUID | None = None) -> bool:
         if not self.checker.settings.url:
@@ -31,14 +34,15 @@ class OutboxWorker:
             event = await uow.outbox.claim(submission_id)
             if event is None:
                 return False
-            current = await uow.submissions.get(event["submission_id"])
-            if current is None:
-                return False
-            success = current["status"] == SubmissionStatus.COMPLETED
-            if not success:
-                submission = Submission.model_validate(event["payload"])
-                success = await self.checker.check(submission, uow=uow)
-            await uow.outbox.finish(event["submission_id"], success, self.retry_delay)
+            submission = Submission.model_validate(event["payload"])
+            done = True
+            delay = self.retry_delay
+            try:
+                await self.checker.check(submission, uow=uow)
+            except CheckerError as exc:
+                done = not exc.retryable
+                delay = max(delay, exc.retry_after)
+            await uow.outbox.finish(submission.id, done, delay)
         return True
 
     async def run(self) -> None:

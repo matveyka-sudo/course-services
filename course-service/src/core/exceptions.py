@@ -26,3 +26,12 @@ def review_exists() -> ServiceError:
         "REVIEW_ALREADY_EXISTS",
         "Ревью уже существует; используйте PATCH для обновления",
     )
+
+
+class CheckerError(Exception):
+    def __init__(
+        self, message: str, *, retryable: bool = True, retry_after: float = 0
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after = retry_after

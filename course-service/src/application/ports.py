@@ -2,7 +2,12 @@ from types import TracebackType
 from typing import Any, Protocol, Self
 from uuid import UUID
 
+from src.web.schemas.submissions import Submission, SubmissionStatus
 from src.web.schemas.users import User
+
+
+class CheckerPort(Protocol):
+    async def submit(self, submission: Submission) -> SubmissionStatus: ...
 
 
 class LookupRepositoryPort(Protocol):

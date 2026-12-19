@@ -38,7 +38,20 @@ class AuthSettings(BaseSettings):
 class CheckerSettings(BaseSettings):
     url: str | None = None
     timeout: float = Field(default=5, gt=0)
+    connect_timeout: float = Field(default=1, gt=0)
+    read_timeout: float = Field(default=3, gt=0)
+    write_timeout: float = Field(default=3, gt=0)
+    pool_timeout: float = Field(default=1, gt=0)
+    max_attempts: int = Field(default=1, ge=1, le=10)
+    backoff: float = Field(default=0.1, ge=0)
+    jitter: float = Field(default=0.1, ge=0)
+    failure_threshold: int = Field(default=5, ge=1)
+    recovery_timeout: float = Field(default=30, gt=0)
     concurrency: int = Field(default=5, ge=1)
+    queue_timeout: float = Field(default=1, gt=0)
+    retry_delay: float = Field(default=5, gt=0)
+    webhook_secret: SecretStr = SecretStr("")
+    webhook_tolerance: int = Field(default=300, gt=0)
 
 
 class Settings(BaseSettings):
