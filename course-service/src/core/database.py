@@ -32,6 +32,7 @@ class Database:
             min_size=self.settings.min_pool_size,
             max_size=self.settings.max_pool_size,
             command_timeout=self.settings.command_timeout,
+            server_settings=self.settings.server_settings,
             init=self.configure_connection,
         )
         logger.info("Database pool opened")

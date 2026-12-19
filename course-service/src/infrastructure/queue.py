@@ -19,10 +19,11 @@ class CheckQueue:
         self.timeout = settings.redis.timeout
         namespace = database_namespace(settings.database)
         self.broker = ListQueueBroker(
-            settings.redis.url.get_secret_value(),
+            settings.broker_url.get_secret_value(),
             queue_name=f"{namespace}:{settings.queue.name}",
             max_connection_pool_size=settings.redis.connections,
             socket_connect_timeout=self.timeout,
+            socket_timeout=None,
         )
 
         @self.broker.task(task_name="check_submission")

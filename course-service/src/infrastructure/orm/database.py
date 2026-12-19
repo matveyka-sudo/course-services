@@ -19,15 +19,17 @@ def database_url(settings: DatabaseSettings) -> URL:
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
     url = database_url(settings)
     sqlite = settings.engine == "sqlite"
+    connect_args: dict[str, Any] = {"command_timeout": settings.command_timeout}
     if sqlite:
         settings.sqlite_file.parent.mkdir(parents=True, exist_ok=True)
+        connect_args = {"timeout": settings.command_timeout}
+    elif settings.log_sql:
+        connect_args["server_settings"] = settings.server_settings
     engine = create_async_engine(
         url,
         pool_size=settings.min_pool_size,
         max_overflow=settings.max_pool_size - settings.min_pool_size,
-        connect_args={
-            "timeout" if sqlite else "command_timeout": settings.command_timeout
-        },
+        connect_args=connect_args,
         hide_parameters=True,
     )
     if sqlite:

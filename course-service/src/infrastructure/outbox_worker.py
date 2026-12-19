@@ -97,7 +97,7 @@ async def main() -> None:
         async with httpx.AsyncClient() as client:
             checker = CheckerService(factory, client, settings.checker)
             worker = OutboxWorker(factory, checker, settings=settings.queue)
-            if not settings.redis.url.get_secret_value():
+            if not settings.broker_url.get_secret_value():
                 await worker.run()
                 return
             queue = CheckQueue(settings, worker.process_once)

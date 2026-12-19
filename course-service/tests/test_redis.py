@@ -4,13 +4,34 @@ from time import perf_counter
 from uuid import UUID, uuid4
 
 import pytest
+from redis.asyncio import Redis
 from sqlalchemy import event
 
-from src.core.config import RedisSettings
+from src.core.config import RedisSettings, Settings
 from src.infrastructure.redis_store import RedisStore
+from src.web.app import create_app
 from src.web.schemas.users import User
 from tests.conftest import auth
 from tests.test_api import BASE, headers
+
+
+async def test_broker_without_cache(database_dsn, redis_url):
+    settings = Settings(
+        _env_file=None,
+        database={"dsn": database_dsn},
+        redis={"url": ""},
+        queue={"url": redis_url, "name": uuid4().hex},
+        checker={"url": "http://checker:8001/check"},
+    )
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        assert application.state.store is None
+        queue = application.state.queue
+        submission_id = uuid4()
+        assert await queue.publish(submission_id)
+        async with Redis.from_url(redis_url) as broker:
+            message = await broker.rpop(queue.broker.queue_name)
+            assert str(submission_id).encode() in message
 
 
 @pytest.fixture
@@ -87,8 +108,6 @@ async def test_unavailable_redis(app, client, resources):
 async def test_cache_load(database_dsn, connection, redis_url):
     import httpx
 
-    from src.core.config import Settings
-    from src.web.app import create_app
     from tests.conftest import SECRET
 
     config = Settings(

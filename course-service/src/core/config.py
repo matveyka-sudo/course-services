@@ -23,6 +23,13 @@ class DatabaseSettings(BaseModel):
     min_pool_size: int = Field(default=1, ge=1)
     max_pool_size: int = Field(default=10, ge=1)
     command_timeout: float = Field(default=10, gt=0)
+    log_sql: bool = False
+
+    @property
+    def server_settings(self) -> dict[str, str]:
+        if not self.log_sql:
+            return {}
+        return {"log_statement": "all", "log_parameter_max_length": "0"}
 
     @field_validator("engine", mode="before")
     @classmethod
@@ -85,6 +92,7 @@ class RedisSettings(BaseModel):
 
 
 class QueueSettings(BaseModel):
+    url: SecretStr | None = None
     name: str = "checks"
     poll_interval: float = Field(default=5, gt=0)
     lease: float = Field(default=30, gt=0)
@@ -110,6 +118,10 @@ class Settings(BaseSettings):
         env_nested_delimiter="__",
         env_file_encoding="utf-8",
     )
+
+    @property
+    def broker_url(self) -> SecretStr:
+        return self.queue.url if self.queue.url is not None else self.redis.url
 
 
 @lru_cache

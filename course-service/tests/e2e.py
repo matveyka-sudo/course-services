@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 AUTH = secrets.token_hex(32)
 WEBHOOK = secrets.token_hex(32)
 PROJECT = f"courses-test-{uuid4().hex[:10]}"
+PORT = os.environ.get("COURSE_PORT", "8000")
+BASE_URL = f"http://127.0.0.1:{PORT}"
 
 
 def compose(*args):
@@ -22,12 +24,14 @@ def compose(*args):
         [
             "docker",
             "compose",
+            "--env-file",
+            os.environ["COURSE_ENV_FILE"],
             "-p",
             PROJECT,
             "-f",
             "docker-compose.yml",
-            "-f",
-            "course-service/tests/compose.yml",
+            "--profile",
+            "demo",
             *args,
         ],
         cwd=ROOT,
@@ -65,7 +69,7 @@ def webhook(client, submission_id):
     ).hex()
     for _ in range(2):
         response = client.post(
-            "http://127.0.0.1:8000/webhooks/checker",
+            f"{BASE_URL}/webhooks/checker",
             content=body,
             headers={
                 "X-Webhook-Signature": signature,
@@ -79,7 +83,7 @@ def checker_calls():
     calls = compose(
         "exec",
         "-T",
-        "worker",
+        "tasks-worker",
         "python",
         "-c",
         "import httpx;print(httpx.get('http://checker:8001/calls').text)",
@@ -149,7 +153,7 @@ def start(env, engine):
         "CHECKER__URL=http://checker:8001/check\nCHECKER__MAX_ATTEMPTS=1\n"
         "CHECKER__RETRY_DELAY=0.25\nQUEUE__POLL_INTERVAL=0.5\nREDIS__SUBMISSION_LIMIT=3\n"
     )
-    services = ["redis", "checker", "worker", "course-service"]
+    services = ["cache", "tasks-broker", "checker", "tasks-worker", "course-service"]
     if engine == "postgresql":
         services.append("postgres")
     compose("up", "--no-build", "--wait", "--wait-timeout", "90", *services)
@@ -169,7 +173,7 @@ def start(env, engine):
         for port, bindings in json.loads(ports).items():
             if bindings:
                 assert port == "8000/tcp" and all(
-                    b["HostPort"] == "8000" for b in bindings
+                    b["HostPort"] == PORT for b in bindings
                 )
 
 
@@ -177,7 +181,7 @@ def main():
     with (
         TemporaryDirectory() as directory,
         httpx.Client(
-            base_url="http://127.0.0.1:8000/api/v1", trust_env=False, timeout=10
+            base_url=f"{BASE_URL}/api/v1", trust_env=False, timeout=10
         ) as client,
     ):
         env = Path(directory) / "test.env"
@@ -185,7 +189,8 @@ def main():
         try:
             start(env, "postgresql")
             pg_path, pg_body = scenario(client, "postgresql")
-            compose("stop", "worker")
+            print("OK  PostgreSQL: курс, задание, сдача, проверка и оценка")
+            compose("stop", "tasks-worker")
             queued = (
                 client.post(
                     "/submissions", headers=headers("student", 11), json=pg_body
@@ -193,28 +198,63 @@ def main():
                 .raise_for_status()
                 .json()
             )
+            queue = compose(
+                "exec",
+                "-T",
+                "tasks-broker",
+                "redis-cli",
+                "--scan",
+                "--pattern",
+                "*:checks",
+            )
+            assert queue.endswith(":checks")
+            assert (
+                compose("exec", "-T", "tasks-broker", "redis-cli", "llen", queue) == "1"
+            )
+            assert compose("exec", "-T", "cache", "redis-cli", "exists", queue) == "0"
+            print("OK  Задача осталась в брокере при остановке воркера")
             compose("stop", "postgres")
             start(env, "sqlite")
             assert client.get(pg_path, headers=headers("admin", 0)).status_code == 404
             sqlite_path, body = scenario(client, "sqlite")
             assert queued["id"] not in checker_calls()
+            print("OK  SQLite работает при остановленном PostgreSQL")
             compose("restart", "course-service")
             compose("up", "--wait", "--no-build", "course-service")
             assert (
                 client.get(sqlite_path, headers=headers("student", 10)).json()["title"]
                 == "sqlite"
             )
-            compose("stop", "worker", "redis")
+            compose("stop", "cache")
             assert (
                 client.get(sqlite_path, headers=headers("admin", 0)).status_code == 200
             )
-            pending = (
-                client.post("/submissions", headers=headers("student", 10), json=body)
+            uncached = (
+                client.post("/submissions", headers=headers("student", 11), json=body)
                 .raise_for_status()
                 .json()
             )
-            compose("start", "redis", "worker")
-            wait_for_check(client, pending["id"])
+            wait_for_check(client, uncached["id"], 11)
+            print("OK  Проверка работает при остановленном кеше")
+            compose("up", "--wait", "--no-build", "cache")
+            compose("stop", "tasks-worker", "tasks-broker")
+            assert (
+                client.get(sqlite_path, headers=headers("admin", 0)).status_code == 200
+            )
+            assert compose(
+                "exec", "-T", "cache", "redis-cli", "--scan", "--pattern", "*:course:*"
+            )
+            assert not compose(
+                "exec", "-T", "cache", "redis-cli", "--scan", "--pattern", "*:checks"
+            )
+            pending = (
+                client.post("/submissions", headers=headers("student", 11), json=body)
+                .raise_for_status()
+                .json()
+            )
+            compose("start", "tasks-broker", "tasks-worker")
+            wait_for_check(client, pending["id"], 11)
+            print("OK  Задача выполнена после восстановления брокера и воркера")
             start(env, "postgresql")
             wait_for_check(client, queued["id"], 11)
             assert (
@@ -224,9 +264,7 @@ def main():
             assert (
                 client.get(sqlite_path, headers=headers("admin", 0)).status_code == 404
             )
-            print(
-                "PostgreSQL -> SQLite -> PostgreSQL, queue recovery, JWT, cache, webhook and reviews passed"
-            )
+            print("OK  Возврат на PostgreSQL сохранил курс и ожидающую задачу")
         except Exception:
             print(
                 compose(
@@ -234,7 +272,7 @@ def main():
                     "--tail",
                     "30",
                     "migrate",
-                    "worker",
+                    "tasks-worker",
                     "course-service",
                     "checker",
                 )
@@ -242,6 +280,7 @@ def main():
             raise
         finally:
             compose("down", "-v", "--timeout", "3")
+    print("Системный тест пройден")
 
 
 if __name__ == "__main__":

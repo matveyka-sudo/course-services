@@ -32,12 +32,12 @@ async def lifespan_app(app: FastAPI) -> AsyncIterator[None]:
             store = RedisStore(settings)
             stack.push_async_callback(store.client.aclose)
             app.state.store = store
-            if settings.checker.url:
-                worker = OutboxWorker(factory, checker, settings=settings.queue)
-                queue = CheckQueue(settings, worker.process_once)
-                await queue.broker.startup()
-                stack.push_async_callback(queue.broker.shutdown)
-                app.state.queue = queue
+        if settings.checker.url and settings.broker_url.get_secret_value():
+            worker = OutboxWorker(factory, checker, settings=settings.queue)
+            queue = CheckQueue(settings, worker.process_once)
+            await queue.broker.startup()
+            stack.push_async_callback(queue.broker.shutdown)
+            app.state.queue = queue
         logger.info("Application started")
         yield
     logger.info("Application stopped")
