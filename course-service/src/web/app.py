@@ -45,7 +45,7 @@ def create_app(
                 "Idempotency-Key",
                 "X-Request-ID",
             ],
-            expose_headers=["X-Request-ID"],
+            expose_headers=["X-Request-ID", "Retry-After"],
         )
     app.add_middleware(RequestMiddleware)
     for router in routers:

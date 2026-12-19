@@ -36,21 +36,27 @@ def build_openapi(app: FastAPI) -> dict[str, Any]:
             original = original_path.get(method)
             if original is None:
                 continue
-            for key in ("summary", "description", "x-roles"):
-                if key in original:
-                    operation[key] = original[key]
-            operation["parameters"] = original.get("parameters", [])
-            responses = deepcopy(original["responses"])
-            for status, response in operation["responses"].items():
-                if status.startswith("2"):
-                    response["description"] = responses.get(status, {}).get(
-                        "description", response["description"]
-                    )
-                    responses[status] = response
-            operation["responses"] = responses
+            merge_operation(operation, original)
     add_request_id_headers(schema)
     app.openapi_schema = schema
     return schema
+
+
+def merge_operation(operation: dict[str, Any], original: dict[str, Any]) -> None:
+    for key in ("summary", "description", "x-roles"):
+        if key in original:
+            operation[key] = original[key]
+    operation["parameters"] = original.get("parameters", [])
+    if "requestBody" in original:
+        operation.setdefault("requestBody", original["requestBody"])
+    responses = deepcopy(original["responses"])
+    for status, response in operation["responses"].items():
+        if status.startswith("2"):
+            response["description"] = responses.get(status, {}).get(
+                "description", response["description"]
+            )
+            responses[status] = response
+    operation["responses"] = responses
 
 
 def add_request_id_headers(schema: dict[str, Any]) -> None:

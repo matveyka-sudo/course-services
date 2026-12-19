@@ -25,6 +25,19 @@ async def test_public_routes(path, status):
         assert response.json()["openapi"] == "3.1.0"
 
 
+def test_submission_contract():
+    schema = create_app(Settings(_env_file=None)).openapi()
+    assert schema["servers"][0]["url"] == "/"
+    submission = schema["paths"]["/api/v1/submissions"]["post"]
+    assert "Retry-After" in submission["responses"]["429"]["headers"]
+    webhook = schema["paths"]["/webhooks/checker"]["post"]
+    headers = {p["name"] for p in webhook["parameters"] if p["required"]}
+    assert headers == {"X-Webhook-Timestamp", "X-Webhook-Signature"}
+    body = webhook["requestBody"]["content"]["application/json"]["schema"]
+    assert set(body["required"]) == {"event_id", "event", "submission_id"}
+    assert body["properties"]["event"]["const"] == "submission.completed"
+
+
 async def test_request_id_and_error_body():
     app = create_app(Settings(_env_file=None))
     request_id = "00000000-0000-0000-0000-000000000001"
@@ -133,6 +146,10 @@ async def test_cors():
             },
         )
         assert denied.status_code == 400
+        response = await client.get(
+            "/service", headers={"Origin": "http://localhost:3000"}
+        )
+        assert "Retry-After" in response.headers["Access-Control-Expose-Headers"]
 
 
 @pytest.mark.parametrize(

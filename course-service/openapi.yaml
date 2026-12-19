@@ -32,7 +32,7 @@ info:
     Студент не редактирует и не удаляет попытки и оценки.
 
 
-    Все POST требуют Idempotency-Key. Повтор с тем же ключом и содержимым
+    Все POST в /api/v1 требуют Idempotency-Key. Повтор с тем же ключом и содержимым
 
     возвращает ранее созданный ресурс и не расходует новую попытку.
 
@@ -443,6 +443,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '422':
           $ref: '#/components/responses/SubmissionValidationError'
+        '429':
+          description: Превышен лимит запросов на отправку решения.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+              description: Через сколько секунд можно повторить запрос.
+            X-Request-ID: *id001
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
       description: 'Только студент, записанный на курс задания. Автор определяется по
@@ -746,6 +757,47 @@ paths:
       - student
     parameters:
     - $ref: '#/components/parameters/ResourceId'
+  /webhooks/checker:
+    post:
+      tags: [Webhooks]
+      operationId: checker_webhook_webhooks_checker_post
+      summary: Получить результат проверки решения
+      parameters:
+      - name: X-Webhook-Timestamp
+        in: header
+        required: true
+        description: Время отправки в секундах Unix.
+        schema: {type: string, pattern: '^[0-9]{1,12}$'}
+      - name: X-Webhook-Signature
+        in: header
+        required: true
+        description: HMAC-SHA256 от метки времени, точки и исходных байтов тела запроса.
+        schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [event_id, event, submission_id]
+              properties:
+                event_id: {type: string, format: uuid}
+                event: {type: string, const: submission.completed}
+                submission_id: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Событие принято или уже обработано.
+        '401':
+          description: Неверная подпись или метка времени.
+        '404':
+          $ref: '#/components/responses/SubmissionNotFound'
+        '409':
+          description: Идентификатор события уже связан с другим решением.
+        '422':
+          description: Некорректное событие.
+        '503':
+          description: Секрет вебхука не настроен.
 components:
   securitySchemes:
     bearerAuth:
@@ -1609,8 +1661,7 @@ components:
       headers:
         X-Request-ID: *id001
 servers:
-- url: http://127.0.0.1:8888
-  description: Локальная разработка
+- url: /
 tags:
 - name: Courses
   description: Курсы
