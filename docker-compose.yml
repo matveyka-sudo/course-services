@@ -1,0 +1,101 @@
+x-app: &app
+  image: course-service/yurin:20261219
+  pull_policy: never
+  env_file:
+    - path: ${COURSE_ENV_FILE:-./course-service/.env}
+      required: false
+  environment:
+    DATABASE__DSN: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/courses
+    REDIS__URL: redis://cache:6379/0
+    QUEUE__URL: redis://tasks-broker:6379/0
+  networks: [backend]
+  volumes:
+    - sqlite-data:/app/data
+
+x-redis: &redis
+  image: redis:7-alpine
+  restart: unless-stopped
+  networks: [backend]
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: courses
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    networks: [backend]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "courses"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  cache:
+    <<: *redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs:
+      - /data
+
+  tasks-broker:
+    <<: *redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - broker-data:/data
+
+  migrate:
+    <<: *app
+    command: ["python", "-m", "src.start", "--migrate-only"]
+
+  checker:
+    profiles: [demo]
+    image: course-service/yurin:20261219
+    pull_policy: never
+    command: ["uvicorn", "checker_stub:app", "--host", "0.0.0.0", "--port", "8001"]
+    networks: [backend]
+    volumes:
+      - ./course-service/tests/checker_stub.py:/app/checker_stub.py:ro
+
+  course-service:
+    <<: *app
+    command: ["uvicorn", "${COURSE_APP:-src.main:app}", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - sqlite-data:/app/data
+      - ./course-service/tests:/app/tests:ro
+    build:
+      context: ./course-service
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${COURSE_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/service',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  tasks-worker:
+    <<: *app
+    restart: unless-stopped
+    command: ["python", "-m", "src.infrastructure.outbox_worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      tasks-broker:
+        condition: service_healthy
+
+networks:
+  backend:
+
+volumes:
+  postgres-data:
+  broker-data:
+  sqlite-data:

@@ -1,0 +1,38 @@
+name: Course service
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: course-service
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: course-service/uv.lock
+      - run: uv python install 3.14
+      - name: Install locked dependencies
+        run: |
+          uv sync --frozen --python 3.14
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - run: ruff check --output-format=github
+      - run: black --check src tests migrations
+      - run: isort --check-only src tests migrations
+      - run: mypy
+      - name: Pylint
+        run: pylint -j 1 --msg-template='::error file=course-service/{path},line={line}::{msg_id} {msg}' src
+      - run: radon cc -s -n C src
+      - name: Unit and integration tests with Testcontainers
+        run: python -m pytest -q --cov=src --cov-fail-under=75
+      - name: Build runtime image
+        run: docker build -t course-service/yurin:20261219 .
+      - name: Compose startup and end-to-end tests
+        run: python -u -m tests.e2e
