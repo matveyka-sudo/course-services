@@ -12,24 +12,27 @@ jobs:
       run:
         working-directory: course-service
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
         with:
+          version: "0.14.0"
           enable-cache: true
           cache-dependency-glob: course-service/uv.lock
       - run: uv python install 3.14
-      - run: uv sync --frozen --python 3.14
-      - name: Static checks
+      - name: Install locked dependencies
         run: |
-          uv run --frozen ruff check
-          uv run --frozen black --check src tests migrations
-          uv run --frozen isort --check-only src tests migrations
-          uv run --frozen mypy
-          uv run --frozen pylint -j 1 src
-          uv run --frozen radon cc -s -n C src
+          uv sync --frozen --python 3.14
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - run: ruff check --output-format=github
+      - run: black --check src tests migrations
+      - run: isort --check-only src tests migrations
+      - run: mypy
+      - name: Pylint
+        run: pylint -j 1 --msg-template='::error file=course-service/{path},line={line}::{msg_id} {msg}' src
+      - run: radon cc -s -n C src
       - name: Unit and integration tests with Testcontainers
-        run: uv run --frozen pytest -q --cov=src --cov-fail-under=75
+        run: python -m pytest -q --cov=src --cov-fail-under=75
       - name: Build runtime image
         run: docker build -t course-service/yurin:20261219 .
       - name: Compose startup and end-to-end tests
-        run: uv run --frozen python -m tests.e2e
+        run: python -u -m tests.e2e
