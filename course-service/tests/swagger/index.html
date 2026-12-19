@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Course Service · Swagger UI</title>
+  <link rel="stylesheet" href="/docs/swagger-ui.css">
+  <style>
+    body { margin: 0; background: #fafafa; color: #172f40 }
+    #demo, #bar { font: 15px/1.45 system-ui, sans-serif; max-width: 1420px; margin: auto; padding: 0 20px }
+    #demo * { box-sizing: border-box }
+    #bar h1 { font-size: 24px; margin: 0 auto 0 0 }
+    #bar { background:#fafafa; padding:14px 20px; box-sizing:border-box }
+    @media (min-width:800px) { #bar { position:sticky; top:0; z-index:5 } html { scroll-padding-top:80px } }
+    #demo h2 { font-size: 16px; margin: 0 0 10px }
+    #demo p { margin: 8px 0; color: #485e70 }
+    #demo .row, #bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+    #demo .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:12px; margin-top:14px }
+    #demo section { background:white; border: 1px solid #d5dfe6; border-radius:12px; padding:16px; min-width:0 }
+    #demo label { display:block; font-size:13px; font-weight:600; margin-bottom:9px }
+    #demo input, #demo textarea, #bar select, #demo button { border:1px solid #afc0ca; border-radius:6px; padding:8px 11px; background:white; color:inherit; font: inherit }
+    #demo input, #demo textarea { display:block; width:100%; margin-top:4px; font:14px/1.4 ui-monospace, monospace }
+    #demo button, #bar select { cursor:pointer; font-weight:600; font-size:14px }
+    #demo button.primary { color:white; background:#006b59; border-color:#006b59 }
+    #demo button:hover { box-shadow:0 0 0 2px #62cbb2 }
+    #demo button:disabled { opacity:.5; cursor:default; box-shadow:none }
+    #demo summary { cursor:pointer; margin:10px 0; font-weight:600 }
+    #demo pre { background:#162b38; color:#e7f6f7; border-radius:8px; padding:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:240px; overflow:auto }
+    #demo #report { margin-top:12px; padding:10px 14px; background:#e1f4ec; border-radius:8px; overflow-wrap:anywhere }
+    #demo #report.error { background:#ffe9e5; color:#982f1c }
+    #demo #stats { line-height:1.75; font-variant-numeric:tabular-nums }
+    #demo [hidden] { display:none }
+    #swagger-ui .info { margin:25px 0 }
+    .demo-auth #swagger-ui .auth-wrapper, .demo-auth #swagger-ui .authorization__btn { display:none }
+  </style>
+</head>
+<body>
+    <header id="bar">
+      <h1>Course Service · Практика в Swagger</h1>
+      <strong>Роль для Try it out</strong>
+      <select id="role" aria-label="Роль">
+        <option value="auto">Автоматически</option>
+        <option value="admin">Администратор · 0</option>
+        <option value="professor">Преподаватель · 1</option>
+        <option value="student">Студент · 10</option>
+        <option value="">Без демотокена</option>
+      </select>
+      <a href="#demo">Шаги ↑</a>
+      <a href="#swagger-ui">API ↓</a>
+    </header>
+  <main id="demo">
+    <p>Нажимай кнопки по порядку. Для каждого шага роль выбирается автоматически. Все изменения сохраняются в базе.</p>
+    <div class="grid">
+      <section>
+        <h2>Курс и задание</h2>
+        <label>Название курса<input id="course" value="Python для начинающих"></label>
+        <button id="createCourse" class="primary">1. Создать курс</button>
+        <p>Преподаватель №1 и студент №10 уже указаны в запросе.</p>
+        <label>Задание<input id="assignment" value="Сумма двух чисел"></label>
+        <button id="createAssignment" class="primary">2. Добавить задание</button>
+        <details>
+          <summary>Текущие ID</summary>
+          <label>Курс<input id="courseId" readonly></label>
+          <label>Задание<input id="assignmentId" readonly></label>
+          <label>Решение<input id="submissionId" readonly></label>
+        </details>
+      </section>
+      <section>
+        <h2>Сдача от студента</h2>
+        <label>Решение<textarea id="solution" rows="2">a, b = map(int, input().split())
+print(a + b)</textarea></label>
+        <label>Idempotency-Key для решения<input id="key" spellcheck="false"></label>
+        <div class="row">
+          <button id="submit" class="primary">3. Сдать решение</button>
+          <button id="newKey">Новый ключ</button>
+        </div>
+        <p>Нажми «Сдать решение» повторно с тем же ключом и текстом. Получишь тот же ID. Измени текст и оставь ключ — получишь 409. Для новой попытки смени ключ.</p>
+      </section>
+      <section>
+        <h2>Проверка и оценка</h2>
+        <div id="stats" aria-live="polite">Здесь появится статус решения.</div>
+        <div class="row">
+          <button id="refresh">Обновить статус</button>
+          <button id="webhook">Отправить webhook</button>
+        </div>
+        <p>Брокер хранит очередь. Воркер забирает задачу и вызывает тестовый checker. Первый вызов даёт 503, повторный — COMPLETED.</p>
+        <label>Баллы от 0 до 100<input id="grade" type="number" min="0" max="100" value="95"></label>
+        <div class="row">
+          <button id="review" class="primary">4. Оценить</button>
+          <button id="readReview">5. Узнать оценку</button>
+        </div>
+      </section>
+    </div>
+    <div id="report" role="status">Подключаюсь к API…</div>
+    <details id="response" hidden>
+      <summary>Запрос и ответ API</summary>
+      <pre id="result"></pre>
+    </details>
+    <p>Открой метод ниже и нажми <b>Try it out → Execute</b>. В режиме «Автоматически» Swagger выбирает роль по методу. Для проверки прав выбери роль вручную. Для своего JWT выбери «Без демотокена» и нажми Authorize.</p>
+  </main>
+  <div id="swagger-ui"></div>
+  <script src="/docs/demo.js"></script>
+  <script src="/docs/swagger-ui-bundle.js"></script>
+</body>
+</html>
